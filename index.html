@@ -1124,7 +1124,7 @@ function loadAccountState(){try{accountState={users:{},currentId:"",guestId:"",.
 function saveAccountState(){localStorage.setItem("bestdia_accounts",JSON.stringify(accountState));}
 function loadOrderDefaults(){try{orderDefaults={activeGameKey:"mlbb",contact:"",games:{},...(JSON.parse(localStorage.getItem("bestdia_order_defaults")||"{}"))};}catch{orderDefaults={activeGameKey:"mlbb",contact:"",games:{}};}if(PRODUCTS[orderDefaults.activeGameKey]){activeGameKey=orderDefaults.activeGameKey;activeProduct=PRODUCTS[activeGameKey];PKGS=activeProduct.packages;}}
 function saveCurrentOrderDefaults(){const uid=$("#userId"),zid=$("#zoneId"),contact=$("#contact");if(!uid||!zid||!contact)return;orderDefaults.activeGameKey=activeGameKey;orderDefaults.contact=contact.value.slice(0,160);orderDefaults.games={...(orderDefaults.games||{}),[activeGameKey]:{userId:uid.value.slice(0,80),zoneId:zid.value.slice(0,80)}};localStorage.setItem("bestdia_order_defaults",JSON.stringify(orderDefaults));}
-function applyOrderDefaults(){const saved=(orderDefaults.games||{})[activeGameKey]||{};$("#userId").value=saved.userId||"";$("#zoneId").value=activeProduct.zoneOptions?(activeProduct.zoneOptions.includes(saved.zoneId)?saved.zoneId:""):(saved.zoneId||"");$("#serverSelect").value=$("#zoneId").value;$("#contact").value=orderDefaults.contact||"";}
+function applyOrderDefaults(){const saved=(orderDefaults.games||{})[activeGameKey]||{};$("#userId").value=saved.userId||"";$("#zoneId").value=activeProduct.zoneOptions?(activeProduct.zoneOptions.includes(saved.zoneId)?saved.zoneId:""):(saved.zoneId||"");$("#serverSelect").value=$("#zoneId").value;$("#contact").value=orderDefaults.contact||"";scheduleMlbbLookup();}
 function bindOrderDefaults(){["userId","zoneId","contact"].forEach(id=>$("#"+id)?.addEventListener("input",saveCurrentOrderDefaults));}
 function addAccountHistory(type,title,amount=0,meta={}){const acc=currentAccount();if(!acc)return;acc.history=[{type,title,amount:Number(amount)||0,at:new Date().toISOString(),...meta},...(acc.history||[])].slice(0,40);saveAccountState();renderAccount();}
 async function syncAccountBalance(){const acc=currentAccount();if(!acc||location.protocol==="file:")return;try{const data=await apiPost("/api/account-balance",{accountId:acc.id});if(data.exists||Number(data.balance||0)>0||(Array.isArray(data.history)&&data.history.length)){acc.balance=Number(data.balance||0);acc.serverHistory=Array.isArray(data.history)?data.history:[];saveAccountState();renderAccount();}}catch(e){console.warn("Balance ကို တိုက်ဆိုင်စစ်ဆေး၍ မရပါ",e);}}
@@ -1191,7 +1191,18 @@ $$(".currency-btn").forEach(btn=>btn.addEventListener("click",()=>{displayCurren
 $("#goToCheckout").addEventListener("click",()=>{if(cart.length)goToOrderDetails();});
 $$(".pay-btn").forEach(btn=>btn.addEventListener("click",()=>selectPay(btn.dataset.pay)));
 
-function bindLookup(){const uid=$("#userId"),zid=$("#zoneId");[uid,zid].forEach(input=>input.addEventListener("input",()=>{currentIgn="";currentRegion="";currentRegionUnsupported=false;currentLookupKey="";const hint=$("#lookupHint");hint.className="lookup-hint";hint.textContent="";if(!activeProduct.lookup)return;clearTimeout(lookupTimer);lookupTimer=setTimeout(lookupIgn,650);}));}
+function scheduleMlbbLookup(){
+  clearTimeout(lookupTimer);
+  lookupTimer=null;
+  // Invalidate in-flight results immediately, including when an input is cleared or the game changes.
+  ++lookupSeq;
+  currentIgn="";currentRegion="";currentRegionUnsupported=false;currentLookupKey="";
+  const hint=$("#lookupHint");
+  hint.className="lookup-hint";hint.textContent="";
+  if(!activeProduct.lookup||!$("#userId").value.trim()||!$("#zoneId").value.trim())return;
+  lookupTimer=setTimeout(()=>{lookupTimer=null;return lookupIgn();},650);
+}
+function bindLookup(){const uid=$("#userId"),zid=$("#zoneId");[uid,zid].forEach(input=>input.addEventListener("input",scheduleMlbbLookup));}
 async function lookupIgn(){if(!activeProduct.lookup)return;const userId=$("#userId").value.trim(),zoneId=$("#zoneId").value.trim();if(!userId||!zoneId)return;const lookupKey=`${userId}:${zoneId}`,seq=++lookupSeq;const hint=$("#lookupHint");hint.className="lookup-hint";hint.textContent="ဂိမ်းအမည်နှင့် ဒေသကို စစ်ဆေးနေပါသည်...";try{const data=await apiPost("/api/mlbb-lookup",{userId,zoneId});if(seq!==lookupSeq)return;if(data.nickname&&data.region){currentIgn=data.nickname;currentRegion=data.region;currentRegionUnsupported=Boolean(data.unsupported);currentLookupKey=lookupKey;hint.textContent=currentRegionUnsupported?`အော်ဒါမမှန်ပါ — ဂိမ်းအမည်: ${data.nickname} · ဒေသ: ${data.region} (မပံ့ပိုးပါ)`:`ဂိမ်းအမည်: ${data.nickname} · ဒေသ: ${data.region}`;hint.className=`lookup-hint ${currentRegionUnsupported?"warn":"ok"}`;}else{hint.textContent="ဂိမ်းအမည်နှင့် ဒေသကို အတည်မပြုနိုင်ပါ။";hint.className="lookup-hint warn";}}catch(e){if(seq===lookupSeq){hint.textContent="ဂိမ်းအမည်နှင့် ဒေသ စစ်ဆေးမှု မအောင်မြင်ပါ။ ထပ်စမ်းပါ။";hint.className="lookup-hint warn";}}}
 
 $("#paymentSlip").addEventListener("change",async()=>{const file=$("#paymentSlip").files?.[0];slipDataUrl="";slipFileName="";$("#slipPreview").classList.remove("show");if(!file)return;if(!file.type.startsWith("image/")){showToast("စလစ်ပုံကိုသာ တင်ပေးပါ။","warn");$("#paymentSlip").value="";return;}if(file.size>6*1024*1024){showToast("စလစ်ပုံအရွယ်အစား ကြီးလွန်းပါသည်။ 6MB အောက် ပုံတင်ပေးပါ။","warn");$("#paymentSlip").value="";return;}slipFileName=file.name;slipDataUrl=await compressSlip(file);$("#slipPreview img").src=slipDataUrl;$("#slipName").textContent=file.name;$("#slipPreview").classList.add("show");});
